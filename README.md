@@ -1,34 +1,86 @@
 # TrueCat
 
-A tiny, ultra-lightweight C++ desktop widget that displays an animated running panther/cat whose speed reflects your system's compute usage.
+**TrueCat** is a tiny, ultra-lightweight Windows desktop widget that displays an animated running panther/cat whose speed reflects how hard your computer is working.
 
-## Features
-- **Compute-Driven Animation:** Speeds up with **CPU Usage** or **GPU Usage** (lazy-loaded), and rests when idle.
-- **Smart Auto Top-Right:** Sits in the top-right corner and shifts beside window Minimize / Maximize / Close buttons when an app is open.
-- **Double-Click to Drag:** Double left-click the cat to drag and pin it anywhere on screen.
-- **Right-Click Options:** Customize **Metric** (CPU / GPU / Fan), **Size** (Small / Medium / Large), **Colour** (White / Black / Orange / Cyan), or snap back to **Auto Top-Right**.
-- **One-Click Toggle:** Pin `TrueCat.exe` to your Start Menu—clicking it when running closes it cleanly.
-- **Ultra-Lightweight:** Pure Win32 + C++17, zero external DLLs, ~2–5 MB RAM. Settings are saved in `TrueCat.ini`.
+---
 
-## Building (Windows)
+## Download & Run (No Coding Required)
 
-### Standalone `.exe` with MinGW (`g++`)
+If you just want to use TrueCat on your Windows 10 or 11 laptop/PC:
+
+1. Open the [**Releases**](https://github.com/Aryabhatt04/TrueCat/releases) page on the right side of this GitHub repo.
+2. Download **`TrueCat.exe`** from the latest release.
+3. Save it anywhere you like (for example, in a `TrueCat` folder in `Documents`) and **double-click `TrueCat.exe`** to start it.
+   > **Note about Windows SmartScreen:** Because TrueCat is an independent open-source app without a paid code-signing certificate, Windows may show *"Windows protected your PC"* the first time you run it. Click **More info → Run anyway** to launch it.
+4. **Tip — One-Click Start Menu Toggle:** Right-click `TrueCat.exe` → **Pin to Start**. Whenever TrueCat is closed, clicking it in the Start Menu opens it; whenever it's running, clicking it again closes it cleanly.
+
+---
+
+## Controls & Options
+
+- **Move the cat:** **Double left-click** the cat and drag it anywhere on your screen.
+- **Open options:** **Right-click** the cat (or the TrueCat icon in your bottom-right System Tray) to configure:
+  - **Metric:** Switch between **CPU Usage**, **GPU Usage**, or **Fan Speed** *(if exposed by your system)*.
+  - **Size:** **Small**, **Medium**, or **Large**.
+  - **Colour:** **White**, **Black**, **Orange**, or **Cyan**.
+  - **Auto Top-Right Position:** Snaps the cat back from a custom dragged location to the automatic top-right spot.
+  - **Exit TrueCat:** Closes the widget.
+- **Saved Settings:** Your size, colour, metric, and position are automatically saved in `TrueCat.ini` in the same folder as `TrueCat.exe`.
+
+---
+
+## How TrueCat Works
+
+TrueCat is built in **pure C++17 and the Win32 API** with **zero external libraries or runtime frameworks** (no Electron, Qt, SDL, or GDI+):
+
+1. **System Load Sampling (`src/platform/windows/metrics.cpp`)**
+   - **CPU Usage:** Polls Windows' lightweight `GetSystemTimes` API every 500 ms to calculate idle vs. busy time with zero heap allocations.
+   - **GPU Usage:** Dynamically lazy-loads `pdh.dll` *only when GPU mode is selected*, querying `\GPU Engine(*)\Utilization Percentage` so it uses zero extra memory while you're in CPU mode.
+   - **Fan Speed:** Provides a safe fallback when standard Windows user-mode APIs do not expose laptop fan RPM.
+
+2. **Load-Driven Animation (`src/core/animator.cpp`)**
+   - Smooths sudden CPU/GPU spikes so the animation doesn't jitter.
+   - Scales the running speed between **6 FPS** (low usage) and **24 FPS** (100% usage).
+   - When load drops below **2%** (idle or fan off), the cat pauses on its resting pose (Frame 0).
+
+3. **Zero-Overhead Rendering (`src/core/cat_sprite.h` & `src/platform/windows/main.cpp`)**
+   - All **8 animation frames** are pre-baked directly into C++ as premultiplied ARGB pixel arrays—meaning **0 ms image decoding** at startup and no external PNG files required.
+   - Draws using `UpdateLayeredWindow` with a reusable `CreateDIBSection` buffer for crisp per-pixel transparency and minimal RAM usage.
+
+4. **Window-Aware Positioning (`src/platform/windows/main.cpp`)**
+   - In **Auto Top-Right** mode, TrueCat scans visible top-level windows using `EnumWindows` and `dwmapi.dll` (`DWMWA_CLOAKED` to ignore hidden Windows background frames, and `DWMWA_CAPTION_BUTTON_BOUNDS` to measure the Minimize / Maximize / Close buttons).
+   - When a window covers the top-right corner, TrueCat shifts left to sit beside the titlebar buttons; when all windows are closed or in full-screen, it sits in the top-right corner.
+   - Periodically re-asserts `HWND_TOPMOST` so it stays visible over the desktop, maximized apps, and **Borderless Windowed** games. *(Note: **Exclusive Fullscreen** games bypass Windows desktop composition, so standard overlays cannot draw over them—switching a game to Borderless Windowed keeps TrueCat visible.)*
+
+---
+
+## Building from Source (For Developers)
+
+### Option 1: Standalone `.exe` with MinGW (`g++`)
 ```powershell
-windres src/platform/windows/resource.rc -O coff -o resource.res
+windres -I . src/platform/windows/resource.rc -O coff -o resource.res
 g++ -std=c++17 -D_WIN32_WINNT=0x0600 -Os -s -static -static-libgcc -static-libstdc++ -Wall -Wextra -mwindows -Isrc src/core/animator.cpp src/platform/windows/metrics.cpp src/platform/windows/main.cpp resource.res -luser32 -lgdi32 -lshell32 -o TrueCat.exe
 ```
 
-### With CMake
+### Option 2: With CMake
 ```powershell
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-## Notes
-- **Games:** Stays visible over Borderless Windowed games; Exclusive Fullscreen games bypass standard Windows overlays.
-- **Fan Speed:** Only active if exposed by Windows; otherwise the cat stays resting.
+### Customizing the Sprite or Icon
+- `tools/bake_sprite.ps1` — Slices an 8-frame horizontal PNG sprite strip, strips a solid white background via flood-fill, crops empty vertical padding, and generates `src/core/cat_sprite.h`.
+- `tools/make_icon.ps1` — Converts an image into the multi-size rounded `assets/TrueCat.ico` embedded by `resource.rc`.
+
+---
 
 ## Project Structure
-- `src/core/` — Cross-platform animation logic and pre-baked sprite frames.
-- `src/platform/windows/` — Windows metrics (`GetSystemTimes`, lazy PDH GPU counter), layered overlay window, tray icon, and DWM window-aware positioning.
-- `tools/bake_sprite.ps1` — Script to bake a horizontal PNG sprite strip into `src/core/cat_sprite.h`.
+
+- `src/core/` — Cross-platform animation controller and pre-baked sprite frames.
+- `src/platform/windows/` — Windows metrics, layered overlay window, tray icon, icon resource, and DWM window-aware positioning.
+- `assets/` — Application icon (`TrueCat.ico`).
+- `tools/` — PowerShell asset-baking scripts.
+
+## License
+
+[MIT](LICENSE)
