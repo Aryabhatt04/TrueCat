@@ -1,0 +1,21 @@
+# Build directories
+build/
+out/
+cmake-build-*/
+
+# Visual Studio / IDE files
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+
+# Compiled binaries & runtime config
+*.exe
+*.ini
+*.obj
+*.o
+*.res
+*.pdb
+*.ilk
