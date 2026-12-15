@@ -458,13 +458,13 @@ uint32_t ApplyColorTint(uint32_t px, CatColor color) {
     statusItem_.button.target = self;
     statusItem_.button.action = @selector(statusBarClicked:);
 
-    lastTick_ = CACurrentMediaTime();
+    lastTick_ = CFAbsoluteTimeGetCurrent();
 
     [NSTimer scheduledTimerWithTimeInterval:(1.0 / 60.0)
                                      repeats:YES
                                        block:^(NSTimer* timer) {
         (void)timer;
-        const CFTimeInterval now = CACurrentMediaTime();
+        const CFTimeInterval now = CFAbsoluteTimeGetCurrent();
         const float dt = static_cast<float>(now - lastTick_);
         lastTick_ = now;
         animator_.Update(dt, currentLoad_);
