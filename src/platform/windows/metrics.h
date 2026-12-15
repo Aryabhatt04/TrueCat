@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 namespace cpu_cat {
 
@@ -16,27 +17,45 @@ private:
     uint64_t prevUser_ = 0;
 };
 
-class GpuMonitor {
+class PdhWildcardCounter {
 public:
-    GpuMonitor() = default;
-    ~GpuMonitor();
+    explicit PdhWildcardCounter(const wchar_t* counterPath);
+    ~PdhWildcardCounter();
 
-    // Lazy-loads pdh.dll on first call. Returns normalized GPU usage in [0.0, 1.0].
-    float SampleUsage();
+    // Samples all matching counter instances into outValues. Returns false if unavailable.
+    bool SampleAll(std::vector<double>& outValues);
 
 private:
     bool Init();
+    const wchar_t* counterPath_ = nullptr;
     bool initialized_ = false;
     bool failed_ = false;
     void* pdhModule_ = nullptr;
     void* query_ = nullptr;
     void* counter_ = nullptr;
+    std::vector<uint8_t> buffer_;
+};
+
+class GpuMonitor {
+public:
+    GpuMonitor();
+    // Returns normalized GPU usage in [0.0, 1.0].
+    float SampleUsage();
+
+private:
+    PdhWildcardCounter counter_;
+    std::vector<double> values_;
 };
 
 class FanMonitor {
 public:
-    // Returns normalized fan speed in [0.0, 1.0] (0.0 if unavailable).
+    FanMonitor();
+    // Returns normalized fan/thermal load in [0.0, 1.0].
     float SampleUsage();
+
+private:
+    PdhWildcardCounter thermalCounter_;
+    std::vector<double> values_;
 };
 
 } // namespace cpu_cat

@@ -7,13 +7,25 @@
 #include "core/cat_sprite.h"
 #include "platform/windows/metrics.h"
 
+#ifndef WS_EX_NOACTIVATE
+#define WS_EX_NOACTIVATE 0x08000000L
+#endif
+#ifndef MA_ACTIVATE
+#define MA_ACTIVATE 1
+#endif
+#ifndef MA_NOACTIVATE
+#define MA_NOACTIVATE 3
+#endif
+
 namespace {
 
 constexpr wchar_t kWindowClassName[] = L"TrueCatOverlayWindow";
+constexpr wchar_t kOptionsClassName[] = L"TrueCatOptionsWindow";
 constexpr UINT kTrayIconId = 1;
 constexpr UINT kTrayCallbackMsg = WM_APP + 1;
 constexpr UINT kMenuExitId = 1001;
 constexpr UINT kMenuAutoPosId = 1002;
+constexpr UINT kMenuClickMinId = 1003;
 constexpr UINT kMenuSizeSmallId = 1010;
 constexpr UINT kMenuSizeMedId = 1011;
 constexpr UINT kMenuSizeLargeId = 1012;
@@ -27,6 +39,9 @@ constexpr UINT kMenuMetricFanId = 1032;
 
 constexpr UINT_PTR kTimerAnimId = 1;
 constexpr UINT_PTR kTimerMetricId = 2;
+constexpr UINT_PTR kTimerSingleClickId = 3;
+constexpr UINT_PTR kTimerOptIdleId = 4;
+constexpr UINT kOptionsIdleTimeoutMs = 10000;
 
 enum class CatSize { Small, Medium, Large };
 enum class CatColor { White, Black, Orange, Cyan };
@@ -34,6 +49,8 @@ enum class MetricMode { Cpu, Gpu, Fan };
 
 struct AppState {
     HWND hwnd = nullptr;
+    HWND optHwnd = nullptr;
+    HFONT optFont = nullptr;
     HDC memDC = nullptr;
     HBITMAP dibBitmap = nullptr;
     void* dibPixels = nullptr;
@@ -45,6 +62,7 @@ struct AppState {
     CatColor catColor = CatColor::White;
     MetricMode metricMode = MetricMode::Cpu;
     bool autoPosition = true;
+    bool clickToMinimize = false;
     bool isDragging = false;
     POINT dragOffset{};
 
@@ -80,6 +98,7 @@ void SaveSettings(const AppState& state) {
     writeInt(L"Color", static_cast<int>(state.catColor));
     writeInt(L"Metric", static_cast<int>(state.metricMode));
     writeInt(L"AutoPos", state.autoPosition ? 1 : 0);
+    writeInt(L"ClickMin", state.clickToMinimize ? 1 : 0);
     writeInt(L"PosX", state.savedX);
     writeInt(L"PosY", state.savedY);
 }
@@ -98,8 +117,19 @@ void LoadSettings(AppState& state) {
     state.catColor = static_cast<CatColor>((col >= 0 && col <= 3) ? col : 0);
     state.metricMode = static_cast<MetricMode>((met >= 0 && met <= 2) ? met : 0);
     state.autoPosition = GetPrivateProfileIntW(L"Settings", L"AutoPos", 1, ini) != 0;
+    state.clickToMinimize = GetPrivateProfileIntW(L"Settings", L"ClickMin", 0, ini) != 0;
     state.savedX = static_cast<int>(GetPrivateProfileIntW(L"Settings", L"PosX", 0, ini));
     state.savedY = static_cast<int>(GetPrivateProfileIntW(L"Settings", L"PosY", 0, ini));
+}
+
+void ApplyClickActivationStyle(const AppState& state) {
+    LONG_PTR ex = GetWindowLongPtrW(state.hwnd, GWL_EXSTYLE);
+    if (state.clickToMinimize) {
+        ex &= ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE);
+    } else {
+        ex |= static_cast<LONG_PTR>(WS_EX_NOACTIVATE);
+    }
+    SetWindowLongPtrW(state.hwnd, GWL_EXSTYLE, ex);
 }
 
 bool IsFullScreenActive() {
@@ -343,39 +373,234 @@ void RenderFrame(AppState& state) {
     ReleaseDC(nullptr, screenDC);
 }
 
-void ShowOptionsMenu(AppState& state) {
-    POINT pt{};
-    GetCursorPos(&pt);
+void ApplyOptionCommand(AppState& state, UINT cmdId) {
+    switch (cmdId) {
+    case kMenuExitId:
+        if (state.optHwnd) {
+            DestroyWindow(state.optHwnd);
+            state.optHwnd = nullptr;
+        }
+        DestroyWindow(state.hwnd);
+        break;
+    case kMenuAutoPosId:
+        if (state.optHwnd) {
+            state.autoPosition =
+                SendDlgItemMessageW(state.optHwnd, kMenuAutoPosId, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        } else {
+            state.autoPosition = true;
+        }
+        UpdateWindowPosition(state);
+        SaveSettings(state);
+        break;
+    case kMenuClickMinId:
+        if (state.optHwnd) {
+            state.clickToMinimize =
+                SendDlgItemMessageW(state.optHwnd, kMenuClickMinId, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        } else {
+            state.clickToMinimize = !state.clickToMinimize;
+        }
+        ApplyClickActivationStyle(state);
+        SaveSettings(state);
+        break;
+    case kMenuSizeSmallId:
+        state.catSize = CatSize::Small;
+        RebuildDib(state);
+        UpdateWindowPosition(state);
+        RenderFrame(state);
+        SaveSettings(state);
+        break;
+    case kMenuSizeMedId:
+        state.catSize = CatSize::Medium;
+        RebuildDib(state);
+        UpdateWindowPosition(state);
+        RenderFrame(state);
+        SaveSettings(state);
+        break;
+    case kMenuSizeLargeId:
+        state.catSize = CatSize::Large;
+        RebuildDib(state);
+        UpdateWindowPosition(state);
+        RenderFrame(state);
+        SaveSettings(state);
+        break;
+    case kMenuColWhiteId:
+        state.catColor = CatColor::White;
+        RenderFrame(state);
+        SaveSettings(state);
+        break;
+    case kMenuColBlackId:
+        state.catColor = CatColor::Black;
+        RenderFrame(state);
+        SaveSettings(state);
+        break;
+    case kMenuColOrangeId:
+        state.catColor = CatColor::Orange;
+        RenderFrame(state);
+        SaveSettings(state);
+        break;
+    case kMenuColCyanId:
+        state.catColor = CatColor::Cyan;
+        RenderFrame(state);
+        SaveSettings(state);
+        break;
+    case kMenuMetricCpuId:
+        state.metricMode = MetricMode::Cpu;
+        SaveSettings(state);
+        break;
+    case kMenuMetricGpuId:
+        state.metricMode = MetricMode::Gpu;
+        SaveSettings(state);
+        break;
+    case kMenuMetricFanId:
+        state.metricMode = MetricMode::Fan;
+        SaveSettings(state);
+        break;
+    }
+}
 
-    HMENU menu = CreatePopupMenu();
+LRESULT CALLBACK OptionsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* state = reinterpret_cast<AppState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 
-    HMENU metricMenu = CreatePopupMenu();
-    AppendMenuW(metricMenu, MF_STRING | (state.metricMode == MetricMode::Cpu ? MF_CHECKED : 0), kMenuMetricCpuId, L"CPU Usage");
-    AppendMenuW(metricMenu, MF_STRING | (state.metricMode == MetricMode::Gpu ? MF_CHECKED : 0), kMenuMetricGpuId, L"GPU Usage");
-    AppendMenuW(metricMenu, MF_STRING | (state.metricMode == MetricMode::Fan ? MF_CHECKED : 0), kMenuMetricFanId, L"Fan Speed (if supported)");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(metricMenu), L"Metric");
+    switch (msg) {
+    case WM_CREATE: {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        state = static_cast<AppState*>(cs->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+        SetTimer(hwnd, kTimerOptIdleId, kOptionsIdleTimeoutMs, nullptr);
+        return 0;
+    }
+    case WM_TIMER:
+        if (wParam == kTimerOptIdleId) {
+            DestroyWindow(hwnd);
+        }
+        return 0;
 
-    HMENU sizeMenu = CreatePopupMenu();
-    AppendMenuW(sizeMenu, MF_STRING | (state.catSize == CatSize::Small ? MF_CHECKED : 0), kMenuSizeSmallId, L"Small");
-    AppendMenuW(sizeMenu, MF_STRING | (state.catSize == CatSize::Medium ? MF_CHECKED : 0), kMenuSizeMedId, L"Medium");
-    AppendMenuW(sizeMenu, MF_STRING | (state.catSize == CatSize::Large ? MF_CHECKED : 0), kMenuSizeLargeId, L"Large");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sizeMenu), L"Size");
+    case WM_MOUSEMOVE:
+    case WM_SETCURSOR:
+        SetTimer(hwnd, kTimerOptIdleId, kOptionsIdleTimeoutMs, nullptr);
+        break;
 
-    HMENU colorMenu = CreatePopupMenu();
-    AppendMenuW(colorMenu, MF_STRING | (state.catColor == CatColor::White ? MF_CHECKED : 0), kMenuColWhiteId, L"White");
-    AppendMenuW(colorMenu, MF_STRING | (state.catColor == CatColor::Black ? MF_CHECKED : 0), kMenuColBlackId, L"Black");
-    AppendMenuW(colorMenu, MF_STRING | (state.catColor == CatColor::Orange ? MF_CHECKED : 0), kMenuColOrangeId, L"Orange");
-    AppendMenuW(colorMenu, MF_STRING | (state.catColor == CatColor::Cyan ? MF_CHECKED : 0), kMenuColCyanId, L"Cyan");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(colorMenu), L"Colour");
+    case WM_ACTIVATE:
+        if (LOWORD(wParam) == WA_INACTIVE) {
+            DestroyWindow(hwnd);
+        }
+        return 0;
 
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (state.autoPosition ? MF_CHECKED : 0), kMenuAutoPosId, L"Auto Top-Right Position");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuExitId, L"Exit TrueCat");
+    case WM_COMMAND:
+        if (state) {
+            SetTimer(hwnd, kTimerOptIdleId, kOptionsIdleTimeoutMs, nullptr);
+            if (HIWORD(wParam) == BN_CLICKED) {
+                ApplyOptionCommand(*state, LOWORD(wParam));
+            }
+        }
+        return 0;
 
-    SetForegroundWindow(state.hwnd);
-    TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, state.hwnd, nullptr);
-    DestroyMenu(menu);
+    case WM_DESTROY:
+        KillTimer(hwnd, kTimerOptIdleId);
+        if (state && state->optHwnd == hwnd) {
+            state->optHwnd = nullptr;
+        }
+        return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void ShowOptionsMenu(AppState& state, bool fromTray) {
+    if (state.optHwnd) {
+        SetForegroundWindow(state.optHwnd);
+        SetTimer(state.optHwnd, kTimerOptIdleId, kOptionsIdleTimeoutMs, nullptr);
+        return;
+    }
+
+    const int panelW = 240;
+    const int panelH = 380;
+
+    POINT anchor{};
+    if (fromTray) {
+        GetCursorPos(&anchor);
+        anchor.y -= panelH + 6;
+    } else {
+        RECT catRect{};
+        GetWindowRect(state.hwnd, &catRect);
+        anchor.x = catRect.left;
+        anchor.y = catRect.bottom + 6;
+    }
+
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    if (anchor.x + panelW > work.right - 8) anchor.x = work.right - panelW - 8;
+    if (anchor.x < work.left + 8) anchor.x = work.left + 8;
+    if (anchor.y + panelH > work.bottom - 8) anchor.y = work.bottom - panelH - 8;
+    if (anchor.y < work.top + 8) anchor.y = work.top + 8;
+
+    state.optHwnd = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        kOptionsClassName,
+        L"TrueCat Options",
+        WS_POPUP | WS_BORDER | WS_VISIBLE,
+        anchor.x, anchor.y, panelW, panelH,
+        state.hwnd, nullptr, GetModuleHandleW(nullptr), &state);
+
+    if (!state.optHwnd) return;
+
+    if (!state.optFont) {
+        state.optFont = CreateFontW(
+            -13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    }
+
+    auto addCtrl = [&](const wchar_t* cls, const wchar_t* text, DWORD style,
+                       int x, int y, int w, int h, UINT id) {
+        HWND ctrl = CreateWindowW(
+            cls, text, WS_CHILD | WS_VISIBLE | style,
+            x, y, w, h, state.optHwnd, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(id)),
+            GetModuleHandleW(nullptr), nullptr);
+        if (ctrl && state.optFont) {
+            SendMessageW(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(state.optFont), TRUE);
+        }
+        return ctrl;
+    };
+
+    int y = 10;
+    addCtrl(L"BUTTON", L"Metric", BS_GROUPBOX, 10, y, 218, 84, 0);
+    addCtrl(L"BUTTON", L"CPU Usage", BS_AUTORADIOBUTTON | WS_GROUP, 20, y + 18, 195, 20, kMenuMetricCpuId);
+    addCtrl(L"BUTTON", L"GPU Usage", BS_AUTORADIOBUTTON, 20, y + 39, 195, 20, kMenuMetricGpuId);
+    addCtrl(L"BUTTON", L"Fan Speed / Temperature", BS_AUTORADIOBUTTON, 20, y + 60, 195, 20, kMenuMetricFanId);
+
+    y += 92;
+    addCtrl(L"BUTTON", L"Size", BS_GROUPBOX, 10, y, 218, 84, 0);
+    addCtrl(L"BUTTON", L"Small", BS_AUTORADIOBUTTON | WS_GROUP, 20, y + 18, 195, 20, kMenuSizeSmallId);
+    addCtrl(L"BUTTON", L"Medium", BS_AUTORADIOBUTTON, 20, y + 39, 195, 20, kMenuSizeMedId);
+    addCtrl(L"BUTTON", L"Large", BS_AUTORADIOBUTTON, 20, y + 60, 195, 20, kMenuSizeLargeId);
+
+    y += 92;
+    addCtrl(L"BUTTON", L"Colour", BS_GROUPBOX, 10, y, 218, 66, 0);
+    addCtrl(L"BUTTON", L"White", BS_AUTORADIOBUTTON | WS_GROUP, 20, y + 18, 92, 20, kMenuColWhiteId);
+    addCtrl(L"BUTTON", L"Black", BS_AUTORADIOBUTTON, 120, y + 18, 92, 20, kMenuColBlackId);
+    addCtrl(L"BUTTON", L"Orange", BS_AUTORADIOBUTTON, 20, y + 40, 92, 20, kMenuColOrangeId);
+    addCtrl(L"BUTTON", L"Cyan", BS_AUTORADIOBUTTON, 120, y + 40, 92, 20, kMenuColCyanId);
+
+    y += 74;
+    addCtrl(L"BUTTON", L"Auto Top-Right Position", BS_AUTOCHECKBOX, 14, y, 210, 22, kMenuAutoPosId);
+    y += 24;
+    addCtrl(L"BUTTON", L"Click to Minimize Full-Screen", BS_AUTOCHECKBOX, 14, y, 210, 22, kMenuClickMinId);
+    y += 30;
+    addCtrl(L"BUTTON", L"Exit TrueCat", BS_PUSHBUTTON, 14, y, 210, 28, kMenuExitId);
+
+    UINT metId = kMenuMetricCpuId + static_cast<UINT>(state.metricMode);
+    UINT szId = kMenuSizeSmallId + static_cast<UINT>(state.catSize);
+    UINT colId = kMenuColWhiteId + static_cast<UINT>(state.catColor);
+    SendDlgItemMessageW(state.optHwnd, metId, BM_SETCHECK, BST_CHECKED, 0);
+    SendDlgItemMessageW(state.optHwnd, szId, BM_SETCHECK, BST_CHECKED, 0);
+    SendDlgItemMessageW(state.optHwnd, colId, BM_SETCHECK, BST_CHECKED, 0);
+    SendDlgItemMessageW(state.optHwnd, kMenuAutoPosId, BM_SETCHECK,
+                        state.autoPosition ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendDlgItemMessageW(state.optHwnd, kMenuClickMinId, BM_SETCHECK,
+                        state.clickToMinimize ? BST_CHECKED : BST_UNCHECKED, 0);
+
+    SetForegroundWindow(state.optHwnd);
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -404,11 +629,52 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             case MetricMode::Fan: state->currentLoad = state->fanMonitor.SampleUsage(); break;
             }
             UpdateWindowPosition(*state);
+        } else if (wParam == kTimerSingleClickId) {
+            KillTimer(hwnd, kTimerSingleClickId);
+            if (state->clickToMinimize) {
+                // Find the active/topmost full-screen window (excluding ourselves) and minimize it
+                HWND fg = GetForegroundWindow();
+                if (!fg || fg == hwnd || fg == state->optHwnd) {
+                    // Check top-level windows if focus shifted
+                    const int screenW = GetSystemMetrics(SM_CXSCREEN);
+                    TopRightCheck check{hwnd, screenW, false, nullptr, {}};
+                    EnumWindows(EnumTopRightProc, reinterpret_cast<LPARAM>(&check));
+                    fg = check.coveringWnd;
+                }
+                if (fg && fg != hwnd && fg != GetDesktopWindow() && fg != GetShellWindow()) {
+                    RECT r{};
+                    HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+                    MONITORINFO mi{};
+                    mi.cbSize = sizeof(mi);
+                    if (GetWindowRect(fg, &r) && GetMonitorInfoW(mon, &mi)) {
+                        const bool isFull = r.left <= mi.rcMonitor.left &&
+                                            r.top <= mi.rcMonitor.top &&
+                                            r.right >= mi.rcMonitor.right &&
+                                            r.bottom >= mi.rcMonitor.bottom;
+                        if (isFull) {
+                            ShowWindowAsync(fg, SW_MINIMIZE);
+                        }
+                    }
+                }
+            }
+        }
+        return 0;
+
+    case WM_MOUSEACTIVATE:
+        if (state && !state->clickToMinimize) {
+            return MA_NOACTIVATE;
+        }
+        return MA_ACTIVATE;
+
+    case WM_LBUTTONDOWN:
+        if (state && state->clickToMinimize) {
+            SetTimer(hwnd, kTimerSingleClickId, GetDoubleClickTime(), nullptr);
         }
         return 0;
 
     case WM_LBUTTONDBLCLK:
         if (state) {
+            KillTimer(hwnd, kTimerSingleClickId);
             state->isDragging = true;
             state->autoPosition = false;
             SetCapture(hwnd);
@@ -418,6 +684,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             GetWindowRect(hwnd, &r);
             state->dragOffset.x = pt.x - r.left;
             state->dragOffset.y = pt.y - r.top;
+            if (state->optHwnd) {
+                SendDlgItemMessageW(state->optHwnd, kMenuAutoPosId, BM_SETCHECK, BST_UNCHECKED, 0);
+            }
         }
         return 0;
 
@@ -445,86 +714,26 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_RBUTTONUP:
-        if (state) ShowOptionsMenu(*state);
+        if (state) ShowOptionsMenu(*state, false);
         return 0;
 
     case kTrayCallbackMsg:
-        if (state && (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU)) {
-            ShowOptionsMenu(*state);
+        if (state && (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU || lParam == WM_LBUTTONUP)) {
+            ShowOptionsMenu(*state, true);
         }
         return 0;
 
     case WM_COMMAND:
-        if (!state) break;
-        switch (LOWORD(wParam)) {
-        case kMenuExitId:
-            DestroyWindow(hwnd);
-            break;
-        case kMenuAutoPosId:
-            state->autoPosition = true;
-            UpdateWindowPosition(*state);
-            SaveSettings(*state);
-            break;
-        case kMenuSizeSmallId:
-            state->catSize = CatSize::Small;
-            RebuildDib(*state);
-            UpdateWindowPosition(*state);
-            RenderFrame(*state);
-            SaveSettings(*state);
-            break;
-        case kMenuSizeMedId:
-            state->catSize = CatSize::Medium;
-            RebuildDib(*state);
-            UpdateWindowPosition(*state);
-            RenderFrame(*state);
-            SaveSettings(*state);
-            break;
-        case kMenuSizeLargeId:
-            state->catSize = CatSize::Large;
-            RebuildDib(*state);
-            UpdateWindowPosition(*state);
-            RenderFrame(*state);
-            SaveSettings(*state);
-            break;
-        case kMenuColWhiteId:
-            state->catColor = CatColor::White;
-            RenderFrame(*state);
-            SaveSettings(*state);
-            break;
-        case kMenuColBlackId:
-            state->catColor = CatColor::Black;
-            RenderFrame(*state);
-            SaveSettings(*state);
-            break;
-        case kMenuColOrangeId:
-            state->catColor = CatColor::Orange;
-            RenderFrame(*state);
-            SaveSettings(*state);
-            break;
-        case kMenuColCyanId:
-            state->catColor = CatColor::Cyan;
-            RenderFrame(*state);
-            SaveSettings(*state);
-            break;
-        case kMenuMetricCpuId:
-            state->metricMode = MetricMode::Cpu;
-            SaveSettings(*state);
-            break;
-        case kMenuMetricGpuId:
-            state->metricMode = MetricMode::Gpu;
-            SaveSettings(*state);
-            break;
-        case kMenuMetricFanId:
-            state->metricMode = MetricMode::Fan;
-            SaveSettings(*state);
-            break;
-        }
+        if (state) ApplyOptionCommand(*state, LOWORD(wParam));
         return 0;
 
     case WM_DESTROY:
         KillTimer(hwnd, kTimerAnimId);
         KillTimer(hwnd, kTimerMetricId);
+        KillTimer(hwnd, kTimerSingleClickId);
         if (state) {
+            if (state->optHwnd) DestroyWindow(state->optHwnd);
+            if (state->optFont) DeleteObject(state->optFont);
             Shell_NotifyIconW(NIM_DELETE, &state->trayIcon);
             if (state->dibBitmap) DeleteObject(state->dibBitmap);
             if (state->memDC) DeleteDC(state->memDC);
@@ -561,11 +770,24 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     wc.lpszClassName = kWindowClassName;
     RegisterClassExW(&wc);
 
+    WNDCLASSEXW optWc{};
+    optWc.cbSize = sizeof(optWc);
+    optWc.style = CS_HREDRAW | CS_VREDRAW;
+    optWc.lpfnWndProc = OptionsWndProc;
+    optWc.hInstance = hInstance;
+    optWc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    optWc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+    optWc.lpszClassName = kOptionsClassName;
+    RegisterClassExW(&optWc);
+
     AppState state{};
     state.lastTickMs = GetTickCount();
     LoadSettings(state);
 
-    const DWORD exStyle = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+    DWORD exStyle = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+    if (!state.clickToMinimize) {
+        exStyle |= WS_EX_NOACTIVATE;
+    }
     state.hwnd = CreateWindowExW(
         exStyle, kWindowClassName, L"TrueCat", WS_POPUP,
         0, 0, state.winW, state.winH, nullptr, nullptr, hInstance, &state);

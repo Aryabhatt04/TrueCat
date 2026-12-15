@@ -1,0 +1,47 @@
+name: Build TrueCat
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build TrueCat.exe (MSVC)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+
+      - name: Upload Windows Binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: TrueCat-Windows
+          path: build/Release/TrueCat.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build TrueCat.app (Universal)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build build --config Release
+
+      - name: Package TrueCat.dmg
+        run: |
+          mkdir -p dmg_stage
+          cp -R build/TrueCat.app dmg_stage/
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create -volname "TrueCat" -srcfolder dmg_stage -ov -format UDZO TrueCat.dmg
+
+      - name: Upload macOS DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: TrueCat-macOS
+          path: TrueCat.dmg

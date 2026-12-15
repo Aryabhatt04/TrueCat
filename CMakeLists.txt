@@ -30,4 +30,29 @@ if(WIN32)
         target_compile_options(TrueCat PRIVATE -Wall -Wextra -Os)
         target_link_options(TrueCat PRIVATE -static -static-libgcc -static-libstdc++ -s)
     endif()
+elseif(APPLE)
+    enable_language(OBJCXX)
+
+    add_executable(TrueCat MACOSX_BUNDLE
+        src/core/animator.cpp
+        src/platform/macos/metrics.mm
+        src/platform/macos/main.mm
+    )
+
+    target_include_directories(TrueCat PRIVATE src)
+    set_target_properties(TrueCat PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME "TrueCat"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.aryabhatt04.truecat"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES
+    )
+
+    target_compile_options(TrueCat PRIVATE -Wall -Wextra -Os -fobjc-arc)
+    target_link_libraries(TrueCat PRIVATE
+        "-framework Cocoa"
+        "-framework IOKit"
+        "-framework CoreFoundation"
+        "-framework CoreGraphics"
+    )
 endif()

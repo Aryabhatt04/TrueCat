@@ -20,10 +20,11 @@ If you just want to use TrueCat on your Windows 10 or 11 laptop/PC:
 
 - **Move the cat:** **Double left-click** the cat and drag it anywhere on your screen.
 - **Open options:** **Right-click** the cat (or the TrueCat icon in your bottom-right System Tray) to configure:
-  - **Metric:** Switch between **CPU Usage**, **GPU Usage**, or **Fan Speed** *(if exposed by your system)*.
+  - **Metric:** Switch between **CPU Usage**, **GPU Usage**, or **Fan Speed / Temperature** *(uses thermal sensors if fan RPM isn't exposed)*.
   - **Size:** **Small**, **Medium**, or **Large**.
   - **Colour:** **White**, **Black**, **Orange**, or **Cyan**.
   - **Auto Top-Right Position:** Snaps the cat back from a custom dragged location to the automatic top-right spot.
+  - **Click to Minimize Full-Screen:** Optional toggle—when enabled, clicking the cat minimizes/drops out of the active full-screen app.
   - **Exit TrueCat:** Closes the widget.
 - **Saved Settings:** Your size, colour, metric, and position are automatically saved in `TrueCat.ini` in the same folder as `TrueCat.exe`.
 
@@ -62,11 +63,19 @@ windres -I . src/platform/windows/resource.rc -O coff -o resource.res
 g++ -std=c++17 -D_WIN32_WINNT=0x0600 -Os -s -static -static-libgcc -static-libstdc++ -Wall -Wextra -mwindows -Isrc src/core/animator.cpp src/platform/windows/metrics.cpp src/platform/windows/main.cpp resource.res -luser32 -lgdi32 -lshell32 -o TrueCat.exe
 ```
 
-### Option 2: With CMake
+### Option 2: With CMake (Windows & macOS)
 ```powershell
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
+
+### Option 3: macOS `.app` & `.dmg` (on a Mac)
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+cmake --build build --config Release
+hdiutil create -volname "TrueCat" -srcfolder build/TrueCat.app -ov -format UDZO TrueCat.dmg
+```
+*(Or push to GitHub—the included GitHub Actions workflow automatically builds both `TrueCat.exe` and `TrueCat.dmg`.)*
 
 ### Customizing the Sprite or Icon
 - `tools/bake_sprite.ps1` — Slices an 8-frame horizontal PNG sprite strip, strips a solid white background via flood-fill, crops empty vertical padding, and generates `src/core/cat_sprite.h`.
@@ -78,8 +87,10 @@ cmake --build build --config Release
 
 - `src/core/` — Cross-platform animation controller and pre-baked sprite frames.
 - `src/platform/windows/` — Windows metrics, layered overlay window, tray icon, icon resource, and DWM window-aware positioning.
+- `src/platform/macos/` — macOS metrics (`host_processor_info`, `IOAccelerator`, thermal state), floating Cocoa overlay window, and menu bar item.
 - `assets/` — Application icon (`TrueCat.ico`).
 - `tools/` — PowerShell asset-baking scripts.
+- `.github/workflows/` — CI workflow to build Windows `.exe` and macOS `.dmg` packages.
 
 ## License
 
