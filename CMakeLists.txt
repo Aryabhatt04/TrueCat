@@ -13,7 +13,7 @@ if(WIN32)
         src/platform/windows/resource.rc
     )
 
-    target_include_directories(TrueCat PRIVATE src)
+    target_include_directories(TrueCat PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR})
 
     # Link only essential Windows system libraries (zero external dependencies)
     target_link_libraries(TrueCat PRIVATE
@@ -39,7 +39,7 @@ elseif(APPLE)
         src/platform/macos/main.mm
     )
 
-    target_include_directories(TrueCat PRIVATE src)
+    target_include_directories(TrueCat PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR})
     set_target_properties(TrueCat PROPERTIES
         MACOSX_BUNDLE_BUNDLE_NAME "TrueCat"
         MACOSX_BUNDLE_GUI_IDENTIFIER "com.aryabhatt04.truecat"
