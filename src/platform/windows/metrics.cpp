@@ -79,6 +79,9 @@ PdhWildcardCounter::PdhWildcardCounter(const wchar_t* counterPath)
     : counterPath_(counterPath) {}
 
 PdhWildcardCounter::~PdhWildcardCounter() {
+    if (buffer_) {
+        HeapFree(GetProcessHeap(), 0, buffer_);
+    }
     if (query_ && pdhModule_) {
         auto closeFn = reinterpret_cast<PdhCloseQueryFn>(
             GetProcAddress(static_cast<HMODULE>(pdhModule_), "PdhCloseQuery"));
@@ -120,8 +123,9 @@ bool PdhWildcardCounter::Init() {
     return true;
 }
 
-bool PdhWildcardCounter::SampleAll(std::vector<double>& outValues) {
-    outValues.clear();
+bool PdhWildcardCounter::SampleStats(double& outSum, double& outMax) {
+    outSum = 0.0;
+    outMax = 0.0;
     if (!Init()) return false;
 
     HMODULE mod = static_cast<HMODULE>(pdhModule_);
@@ -132,45 +136,48 @@ bool PdhWildcardCounter::SampleAll(std::vector<double>& outValues) {
 
     if (collectFn(query_) != 0) return false;
 
-    DWORD bufSize = static_cast<DWORD>(buffer_.size());
+    DWORD bufSize = bufferSize_;
     DWORD itemCount = 0;
 
     LONG status = arrayFn(
         counter_, kPdhFmtDouble, &bufSize, &itemCount,
-        bufSize > 0 ? reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer_.data()) : nullptr);
+        static_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer_));
 
     if (status == kPdhMoreData && bufSize > 0) {
-        buffer_.resize(bufSize);
+        void* newBuf = buffer_
+            ? HeapReAlloc(GetProcessHeap(), 0, buffer_, bufSize)
+            : HeapAlloc(GetProcessHeap(), 0, bufSize);
+        if (!newBuf) return false;
+        buffer_ = newBuf;
+        bufferSize_ = bufSize;
         itemCount = 0;
         status = arrayFn(
             counter_, kPdhFmtDouble, &bufSize, &itemCount,
-            reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer_.data()));
+            static_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer_));
     }
 
     if (status != 0 || itemCount == 0) return false;
 
-    const auto* items = reinterpret_cast<const PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer_.data());
-    outValues.reserve(itemCount);
+    const auto* items = static_cast<const PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer_);
+    bool anyValid = false;
     for (DWORD i = 0; i < itemCount; ++i) {
-        // PDH_CSTATUS_VALID_DATA (0) or PDH_CSTATUS_NEW_DATA (1)
         if (items[i].FmtValue.CStatus <= 1) {
-            outValues.push_back(items[i].FmtValue.doubleValue);
+            const double v = items[i].FmtValue.doubleValue;
+            if (v > 0.0) outSum += v;
+            if (!anyValid || v > outMax) outMax = v;
+            anyValid = true;
         }
     }
-    return !outValues.empty();
+    return anyValid;
 }
 
 GpuMonitor::GpuMonitor()
     : counter_(L"\\GPU Engine(*)\\Utilization Percentage") {}
 
 float GpuMonitor::SampleUsage() {
-    if (!counter_.SampleAll(values_)) return 0.0f;
-
-    double total = 0.0;
-    for (double v : values_) {
-        if (v > 0.0) total += v;
-    }
-    const float usage = static_cast<float>(total / 100.0);
+    double sum = 0.0, maxVal = 0.0;
+    if (!counter_.SampleStats(sum, maxVal)) return 0.0f;
+    const float usage = static_cast<float>(sum / 100.0);
     return std::max(0.0f, std::min(1.0f, usage));
 }
 
@@ -178,16 +185,9 @@ FanMonitor::FanMonitor()
     : thermalCounter_(L"\\Thermal Zone Information(*)\\Temperature") {}
 
 float FanMonitor::SampleUsage() {
-    // Windows doesn't expose laptop fan RPM in user mode; fall back to CPU/chassis thermal zones
-    if (!thermalCounter_.SampleAll(values_)) return 0.0f;
+    double sum = 0.0, maxKelvin = 0.0;
+    if (!thermalCounter_.SampleStats(sum, maxKelvin) || maxKelvin <= 0.0) return 0.0f;
 
-    double maxKelvin = 0.0;
-    for (double k : values_) {
-        if (k > maxKelvin) maxKelvin = k;
-    }
-    if (maxKelvin <= 0.0) return 0.0f;
-
-    // Map 40C..90C -> 0.0..1.0 (resting below 40C, sprinting at 90C+)
     const double celsius = maxKelvin - 273.15;
     const float load = static_cast<float>((celsius - 40.0) / 50.0);
     return std::max(0.0f, std::min(1.0f, load));

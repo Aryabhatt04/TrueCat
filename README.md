@@ -1,6 +1,6 @@
 # TrueCat
 
-**TrueCat** is a tiny, ultra-lightweight Windows desktop widget that displays an animated running panther/cat whose speed reflects how hard your computer is working.
+**TrueCat** is a tiny, ultra-lightweight desktop widget for **Windows** and **macOS** that displays an animated running panther/cat whose speed reflects how hard your computer is working.
 
 ---
 
@@ -19,14 +19,14 @@ If you just want to use TrueCat on your Windows 10 or 11 laptop/PC:
 ## Controls & Options
 
 - **Move the cat:** **Double left-click** the cat and drag it anywhere on your screen.
-- **Open options:** **Right-click** the cat (or the TrueCat icon in your bottom-right System Tray) to configure:
+- **Open options:** **Right-click** the cat (or click the TrueCat icon in your System Tray / Menu Bar) to open the **TrueCat Options** panel. It stays open while you try different settings and automatically closes after **10 seconds of inactivity** or when you **click outside**:
   - **Metric:** Switch between **CPU Usage**, **GPU Usage**, or **Fan Speed / Temperature** *(uses thermal sensors if fan RPM isn't exposed)*.
   - **Size:** **Small**, **Medium**, or **Large**.
   - **Colour:** **White**, **Black**, **Orange**, or **Cyan**.
   - **Auto Top-Right Position:** Snaps the cat back from a custom dragged location to the automatic top-right spot.
-  - **Click to Minimize Full-Screen:** Optional toggle—when enabled, clicking the cat minimizes/drops out of the active full-screen app.
+  - **Click to Minimize Full-Screen:** Optional toggle—when enabled, single-clicking the cat minimizes/drops out of the active full-screen app.
   - **Exit TrueCat:** Closes the widget.
-- **Saved Settings:** Your size, colour, metric, and position are automatically saved in `TrueCat.ini` in the same folder as `TrueCat.exe`.
+- **Saved Settings:** All preferences and your dragged position are automatically saved in `TrueCat.ini` (Windows, next to `TrueCat.exe`) or `NSUserDefaults` (macOS).
 
 ---
 
@@ -34,10 +34,10 @@ If you just want to use TrueCat on your Windows 10 or 11 laptop/PC:
 
 TrueCat is built in **pure C++17 and the Win32 API** with **zero external libraries or runtime frameworks** (no Electron, Qt, SDL, or GDI+):
 
-1. **System Load Sampling (`src/platform/windows/metrics.cpp`)**
-   - **CPU Usage:** Polls Windows' lightweight `GetSystemTimes` API every 500 ms to calculate idle vs. busy time with zero heap allocations.
-   - **GPU Usage:** Dynamically lazy-loads `pdh.dll` *only when GPU mode is selected*, querying `\GPU Engine(*)\Utilization Percentage` so it uses zero extra memory while you're in CPU mode.
-   - **Fan Speed:** Provides a safe fallback when standard Windows user-mode APIs do not expose laptop fan RPM.
+1. **System Load Sampling (`src/platform/windows/metrics.cpp` & `src/platform/macos/metrics.mm`)**
+   - **CPU Usage:** Polls `GetSystemTimes` (Windows) or Mach `host_processor_info` (macOS) every 500 ms with minimal overhead.
+   - **GPU Usage:** On Windows, lazy-loads `pdh.dll` *only when GPU mode is selected* and sums `\GPU Engine(*)\Utilization Percentage` via `PdhGetFormattedCounterArrayW`. On macOS, reads `IOAccelerator` `PerformanceStatistics` via `IOKit`.
+   - **Fan Speed / Temperature:** Queries `\Thermal Zone Information(*)\Temperature` via PDH on Windows (mapping 40°C–90°C to 0–100%) or `NSProcessInfo.thermalState` on macOS when fan RPM isn't exposed directly.
 
 2. **Load-Driven Animation (`src/core/animator.cpp`)**
    - Smooths sudden CPU/GPU spikes so the animation doesn't jitter.
@@ -60,7 +60,7 @@ TrueCat is built in **pure C++17 and the Win32 API** with **zero external librar
 ### Option 1: Standalone `.exe` with MinGW (`g++`)
 ```powershell
 windres -I . src/platform/windows/resource.rc -O coff -o resource.res
-g++ -std=c++17 -D_WIN32_WINNT=0x0600 -Os -s -static -static-libgcc -static-libstdc++ -Wall -Wextra -mwindows -Isrc src/core/animator.cpp src/platform/windows/metrics.cpp src/platform/windows/main.cpp resource.res -luser32 -lgdi32 -lshell32 -o TrueCat.exe
+g++ -std=c++17 -D_WIN32_WINNT=0x0600 -Os -s -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -Wl,--gc-sections -static -static-libgcc -Wall -Wextra -mwindows -Isrc src/core/animator.cpp src/platform/windows/metrics.cpp src/platform/windows/main.cpp resource.res -luser32 -lgdi32 -lshell32 -o TrueCat.exe
 ```
 
 ### Option 2: With CMake (Windows & macOS)

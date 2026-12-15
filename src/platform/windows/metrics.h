@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <vector>
 
 namespace cpu_cat {
 
@@ -22,8 +21,8 @@ public:
     explicit PdhWildcardCounter(const wchar_t* counterPath);
     ~PdhWildcardCounter();
 
-    // Samples all matching counter instances into outValues. Returns false if unavailable.
-    bool SampleAll(std::vector<double>& outValues);
+    // Aggregates valid counter instances into outSum and outMax. Returns false if unavailable.
+    bool SampleStats(double& outSum, double& outMax);
 
 private:
     bool Init();
@@ -33,7 +32,8 @@ private:
     void* pdhModule_ = nullptr;
     void* query_ = nullptr;
     void* counter_ = nullptr;
-    std::vector<uint8_t> buffer_;
+    void* buffer_ = nullptr;
+    uint32_t bufferSize_ = 0;
 };
 
 class GpuMonitor {
@@ -44,7 +44,6 @@ public:
 
 private:
     PdhWildcardCounter counter_;
-    std::vector<double> values_;
 };
 
 class FanMonitor {
@@ -55,7 +54,6 @@ public:
 
 private:
     PdhWildcardCounter thermalCounter_;
-    std::vector<double> values_;
 };
 
 } // namespace cpu_cat
