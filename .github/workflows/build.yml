@@ -28,6 +28,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Generate macOS TrueCat.icns
+        run: |
+          mkdir -p TrueCat.iconset
+          sips -s format png assets/TrueCat.ico --out base_icon.png
+          for sz in 16 32 128 256 512; do
+            sips -z $sz $sz base_icon.png --out TrueCat.iconset/icon_${sz}x${sz}.png
+          done
+          sips -z 32 32 base_icon.png --out TrueCat.iconset/icon_16x16@2x.png
+          sips -z 64 64 base_icon.png --out TrueCat.iconset/icon_32x32@2x.png
+          sips -z 256 256 base_icon.png --out TrueCat.iconset/icon_128x128@2x.png
+          sips -z 512 512 base_icon.png --out TrueCat.iconset/icon_256x256@2x.png
+          iconutil -c icns TrueCat.iconset -o assets/TrueCat.icns
+
       - name: Build TrueCat.app (Universal)
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"

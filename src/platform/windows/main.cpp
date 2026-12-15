@@ -50,6 +50,7 @@ enum class MetricMode { Cpu, Gpu, Fan };
 struct AppState {
     HWND hwnd = nullptr;
     HWND optHwnd = nullptr;
+    HWND lastForegroundWnd = nullptr;
     HFONT optFont = nullptr;
     HDC memDC = nullptr;
     HBITMAP dibBitmap = nullptr;
@@ -632,27 +633,23 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         } else if (wParam == kTimerSingleClickId) {
             KillTimer(hwnd, kTimerSingleClickId);
             if (state->clickToMinimize) {
-                // Find the active/topmost full-screen window (excluding ourselves) and minimize it
-                HWND fg = GetForegroundWindow();
-                if (!fg || fg == hwnd || fg == state->optHwnd) {
-                    // Check top-level windows if focus shifted
-                    const int screenW = GetSystemMetrics(SM_CXSCREEN);
-                    TopRightCheck check{hwnd, screenW, false, nullptr, {}};
-                    EnumWindows(EnumTopRightProc, reinterpret_cast<LPARAM>(&check));
-                    fg = check.coveringWnd;
+                HWND target = state->lastForegroundWnd;
+                if (!target || target == hwnd || target == state->optHwnd || !IsWindow(target)) {
+                    target = GetForegroundWindow();
                 }
-                if (fg && fg != hwnd && fg != GetDesktopWindow() && fg != GetShellWindow()) {
+                if (target && target != hwnd && target != state->optHwnd &&
+                    target != GetDesktopWindow() && target != GetShellWindow()) {
                     RECT r{};
-                    HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+                    HMONITOR mon = MonitorFromWindow(target, MONITOR_DEFAULTTOPRIMARY);
                     MONITORINFO mi{};
                     mi.cbSize = sizeof(mi);
-                    if (GetWindowRect(fg, &r) && GetMonitorInfoW(mon, &mi)) {
-                        const bool isFull = r.left <= mi.rcMonitor.left &&
-                                            r.top <= mi.rcMonitor.top &&
-                                            r.right >= mi.rcMonitor.right &&
-                                            r.bottom >= mi.rcMonitor.bottom;
+                    if (GetWindowRect(target, &r) && GetMonitorInfoW(mon, &mi)) {
+                        const bool isFull = r.left <= mi.rcMonitor.left + 2 &&
+                                            r.top <= mi.rcMonitor.top + 2 &&
+                                            r.right >= mi.rcMonitor.right - 2 &&
+                                            r.bottom >= mi.rcMonitor.bottom - 2;
                         if (isFull) {
-                            ShowWindowAsync(fg, SW_MINIMIZE);
+                            ShowWindowAsync(target, SW_MINIMIZE);
                         }
                     }
                 }
@@ -661,8 +658,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_MOUSEACTIVATE:
-        if (state && !state->clickToMinimize) {
-            return MA_NOACTIVATE;
+        if (state) {
+            HWND fg = GetForegroundWindow();
+            if (fg && fg != hwnd && fg != state->optHwnd) {
+                state->lastForegroundWnd = fg;
+            }
+            if (!state->clickToMinimize) {
+                return MA_NOACTIVATE;
+            }
         }
         return MA_ACTIVATE;
 

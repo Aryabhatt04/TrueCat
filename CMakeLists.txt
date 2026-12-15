@@ -34,11 +34,20 @@ if(WIN32)
 elseif(APPLE)
     enable_language(OBJCXX)
 
-    add_executable(TrueCat MACOSX_BUNDLE
+    set(MAC_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/TrueCat.icns")
+    set(MAC_SOURCES
         src/core/animator.cpp
         src/platform/macos/metrics.mm
         src/platform/macos/main.mm
     )
+    if(EXISTS "${MAC_ICON}")
+        set_source_files_properties("${MAC_ICON}" PROPERTIES
+            MACOSX_PACKAGE_LOCATION "Resources"
+        )
+        list(APPEND MAC_SOURCES "${MAC_ICON}")
+    endif()
+
+    add_executable(TrueCat MACOSX_BUNDLE ${MAC_SOURCES})
 
     target_include_directories(TrueCat PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(TrueCat PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
@@ -47,6 +56,7 @@ elseif(APPLE)
         MACOSX_BUNDLE_GUI_IDENTIFIER "com.aryabhatt04.truecat"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_ICON_FILE "TrueCat.icns"
         XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES
     )
 

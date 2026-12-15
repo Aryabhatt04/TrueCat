@@ -65,6 +65,11 @@ uint32_t ApplyColorTint(uint32_t px, CatColor color) {
     return NO;
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+    (void)event;
+    return YES;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     const auto& src = cpu_cat::kCatFrames[static_cast<size_t>(self.frameIndex)];
